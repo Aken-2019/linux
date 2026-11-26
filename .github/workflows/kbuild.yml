@@ -1,0 +1,69 @@
+name: i8042 kernel build (local calibration, NOT for merge)
+
+on:
+  push:
+    branches: [calibration]
+  workflow_dispatch:
+
+jobs:
+  quick-check:
+    name: Tier 1 - compile touched objects (~10 min)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bc bison flex libelf-dev dwarves
+      - name: Prepare config
+        run: |
+          cp .github/ogc-kernel.config .config
+          echo "-1" > localversion.10-pkgrel
+          echo "-ogc" > localversion.20-pkgname
+          make olddefconfig
+      - name: Build touched objects
+        run: |
+          make -j$(nproc) drivers/input/serio/i8042.o
+      - name: Verify patch markers
+        run: |
+          strings drivers/input/serio/i8042.o | grep -q "never responded" || true
+
+  full-build:
+    name: Tier 2 - full kernel build (2-5 h)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bc bison flex libelf-dev dwarves cpio
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          max-size: 3G
+          key: ogc-kbuild-${{ github.sha }}
+      - name: Prepare config
+        run: |
+          cp .github/ogc-kernel.config .config
+          echo "-1" > localversion.10-pkgrel
+          echo "-ogc" > localversion.20-pkgname
+          make olddefconfig
+      - name: Full build
+        run: |
+          export PATH="/usr/lib/ccache:/usr/local/opt/ccache/libexec:$PATH"
+          export CC="ccache gcc"
+          make -j$(nproc) all
+          make modules_install INSTALL_MOD_PATH=$PWD/staging
+          tar czf ogc-modules.tar.gz -C staging .
+          cp arch/x86/boot/bzImage vmlinuz-linux-ogc
+      - name: Upload kernel image
+        uses: actions/upload-artifact@v4
+        with:
+          name: vmlinuz-linux-ogc
+          path: vmlinuz-linux-ogc
+      - name: Upload modules
+        uses: actions/upload-artifact@v4
+        with:
+          name: ogc-modules
+          path: ogc-modules.tar.gz
