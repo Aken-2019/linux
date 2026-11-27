@@ -18,10 +18,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Checkout release tag base
         run: |
-          cp -r .github /tmp/ci-assets
+          mkdir -p /tmp/ci-assets
+          cp -a .github /tmp/ci-assets/
           git fetch origin tag "$OGC_TAG" --no-tags --depth=1
           git checkout "$OGC_TAG"
-          cp -r /tmp/ci-assets/.github .
+          cp -a /tmp/ci-assets/.github .
           git apply .github/upstream-0001-input-i8042-grace-poll-for-ASUS-B3405-EC.patch
       - name: Install build deps
         run: |
@@ -47,10 +48,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Checkout release tag base
         run: |
-          cp -r .github /tmp/ci-assets
+          mkdir -p /tmp/ci-assets
+          cp -a .github /tmp/ci-assets/
           git fetch origin tag "$OGC_TAG" --no-tags --depth=1
           git checkout "$OGC_TAG"
-          cp -r /tmp/ci-assets/.github .
+          cp -a /tmp/ci-assets/.github .
           git apply .github/upstream-0001-input-i8042-grace-poll-for-ASUS-B3405-EC.patch
       - name: Install build deps
         run: |
