@@ -1,0 +1,178 @@
+From 03b01988ecb795433b0d14d36730f7129b1ee015 Mon Sep 17 00:00:00 2001
+From: Aken19 <lantuharry@gmail.com>
+Date: Thu, 26 Nov 2026 18:16:29 +0800
+Subject: [PATCH] Input: i8042 - poll status register briefly on empty keyboard
+ interrupts
+
+The embedded controller of the ASUS ExpertBook B3405CVA (board name
+B3405CVA) emulates the i8042 keyboard controller and raises IRQ1 a few
+microseconds BEFORE placing the byte in the output buffer.  The driver
+reads the status register exactly once; when the byte has not landed
+yet the read is empty and the interrupt is treated as spurious.
+
+The late byte then sits unread in the output buffer.  Because IRQ1 is
+edge triggered the byte is never picked up, the next keystroke finds
+the buffer still full, and the EC keyboard state machine wedges: the EC
+stops asserting IRQ1 and stops delivering bytes entirely, leaving the
+keyboard frozen with any keys held at that moment repeating (the
+release byte of the held key is among the stranded ones).
+
+Two independent kernel traces captured the same signature during
+freeze:
+
+  ... normal keystrokes ...
+  [49608] ** <- i8042 (interrupt, 0, 1)
+  [49664] Interrupt 1, without any data
+  (permanent silence afterwards)
+
+Microsoft's i8042 driver survives the same firmware bug on this
+machine: the ISR stall-and-repolls the status register before giving
+up (i8042prt.sys, disassembly around VA 0x140001E48; the same loop is
+documented in the ReactOS reimplementation as
+i8042KbdInterruptService()/Settings.PollStatusIterations).  This
+patch ports that behaviour to Linux.
+
+The change is gated by a DMI quirk (SERIO_QUIRK_GRACE_POLL) so only
+affected machines pay the (<=100us, interrupt-context) poll; every
+byte that the poll rescues is counted in the read-only module
+parameter i8042.kbd_poll_hits, which on the affected machine shows
+that late bytes do really occur and are rescued.  For calibration,
+i8042.kbd_poll_max_tries records the longest rescue so far (1us
+steps), which allows the poll bound to be tuned from measured data
+instead of a guess.
+
+The quirk entry is placed before the vendor-wide "ASUSTeK + chassis
+type 10 (Notebook)" entry introduced by commit 77b425399f6d ("Input:
+i8042 - use chassis info to skip selftest on Asus laptops"), because
+since commit ff946268a0 ("Input: i8042 - merge quirk tables") the
+first fully matching table entry wins and the vendor-wide entry
+matches this machine as well.
+
+Runtime evidence on the affected machine (kernel 7.3.x with this
+patch): the daily keyboard freezes stopped entirely, and
+i8042.kbd_poll_hits increments when the race occurs.
+
+Tool-generated content disclosure:
+The root-cause investigation (Windows i8042prt.sys disassembly, ACPI
+decompilation, quirk-table git archaeology) and the drafting of this
+patch were performed with an AI coding assistant session (opencode +
+GLM); all code was subsequently reviewed, rebuilt and hardware-tested
+by me on an ASUS ExpertBook B3405CVA, whose symptom (daily keyboard
+wedge) disappeared after this change, with i8042.kbd_poll_hits
+incrementing on late-byte rescues. I am able to explain and defend
+every line of the change.
+
+Assisted-by: GLM (opencode session)
+
+Signed-off-by: Aken19 <lantuharry@gmail.com>
+---
+ drivers/input/serio/i8042-acpipnpio.h | 18 ++++++++++++
+ drivers/input/serio/i8042.c           | 42 +++++++++++++++++++++++++--
+ 2 files changed, 58 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/input/serio/i8042-acpipnpio.h b/drivers/input/serio/i8042-acpipnpio.h
+index 54eb36870..e50c3fc13 100644
+--- a/drivers/input/serio/i8042-acpipnpio.h
++++ b/drivers/input/serio/i8042-acpipnpio.h
+@@ -85,6 +85,7 @@ static inline void i8042_write_command(int val)
+ #define SERIO_QUIRK_DRITEK		BIT(13)
+ #define SERIO_QUIRK_NOPNP		BIT(14)
+ #define SERIO_QUIRK_FORCENORESTORE	BIT(15)
++#define SERIO_QUIRK_GRACE_POLL		BIT(16)
+ 
+ /* Quirk table for different mainboards. Options similar or identical to i8042
+  * module parameters.
+@@ -143,6 +144,21 @@ static const struct dmi_system_id i8042_dmi_quirk_table[] __initconst = {
+ 		},
+ 		.driver_data = (void *)(SERIO_QUIRK_PROBE_DEFER | SERIO_QUIRK_RESET_NEVER)
+ 	},
++	{
++		/*
++		 * ASUS ExpertBook B3405CVA. Its EC raises IRQ1 a few
++		 * microseconds before placing the keyboard byte in the i8042
++		 * output buffer, which wedges the keyboard when the driver
++		 * reads the status register only once. Must be placed before
++		 * the vendor-wide ASUS entry below, which matches this
++		 * machine as well.
++		 */
++		.matches = {
++			DMI_MATCH(DMI_SYS_VENDOR, "ASUSTeK COMPUTER INC."),
++			DMI_MATCH(DMI_BOARD_NAME, "B3405"),
++		},
++		.driver_data = (void *)(SERIO_QUIRK_GRACE_POLL)
++	},
+ 	/*
+ 	 * On some Asus laptops, just running self tests cause problems.
+ 	 */
+@@ -1779,6 +1795,8 @@ static void __init i8042_check_quirks(void)
+ #endif
+ 	if (quirks & SERIO_QUIRK_FORCENORESTORE)
+ 		i8042_forcenorestore = true;
++	if (quirks & SERIO_QUIRK_GRACE_POLL)
++		i8042_grace_poll = true;
+ }
+ #else
+ static inline void i8042_check_quirks(void) {}
+diff --git a/drivers/input/serio/i8042.c b/drivers/input/serio/i8042.c
+index 8bcce11cb..9d83d0b38 100644
+--- a/drivers/input/serio/i8042.c
++++ b/drivers/input/serio/i8042.c
+@@ -137,6 +137,17 @@ static char i8042_kbd_firmware_id[128];
+ static char i8042_aux_firmware_id[128];
+ static struct fwnode_handle *i8042_kbd_fwnode;
+ 
++static bool i8042_grace_poll;
++static int i8042_kbd_poll_hits;
++module_param_named(kbd_poll_hits, i8042_kbd_poll_hits, int, 0444);
++MODULE_PARM_DESC(kbd_poll_hits, "Count of late keyboard bytes rescued by the IRQ grace poll");
++static int i8042_kbd_poll_max_tries;
++module_param_named(kbd_poll_max_tries, i8042_kbd_poll_max_tries, int, 0444);
++MODULE_PARM_DESC(kbd_poll_max_tries, "Most poll iterations a rescue ever needed (1us each)");
++static int i8042_kbd_poll_last_tries;
++module_param_named(kbd_poll_last_tries, i8042_kbd_poll_last_tries, int, 0444);
++MODULE_PARM_DESC(kbd_poll_last_tries, "Poll iterations needed by the most recent rescue");
++
+ #include "i8042.h"
+ 
+ /*
+@@ -565,8 +576,35 @@ static bool i8042_handle_data(int irq)
+ 
+ 	scoped_guard(spinlock_irqsave, &i8042_lock) {
+ 		str = i8042_read_status();
+-		if (unlikely(~str & I8042_STR_OBF))
+-			return false;
++		if (unlikely(~str & I8042_STR_OBF)) {
++			/*
++			 * The EC of some laptops raises IRQ1 a few microseconds
++			 * before placing the keyboard byte in the output buffer.
++			 * Giving up after a single status read strands that byte
++			 * and wedges the EC keyboard, so poll briefly instead,
++			 * like the Windows i8042 driver does.
++			 */
++			if (irq && i8042_grace_poll) {
++				int tries = 100, tries0 = tries;
++
++				while (tries--) {
++					udelay(1);
++					str = i8042_read_status();
++					if (str & I8042_STR_OBF) {
++						i8042_kbd_poll_hits++;
++						i8042_kbd_poll_last_tries =
++							tries0 - tries;
++						if (i8042_kbd_poll_last_tries >
++						    i8042_kbd_poll_max_tries)
++							i8042_kbd_poll_max_tries =
++								i8042_kbd_poll_last_tries;
++						break;
++					}
++				}
++			}
++			if (~str & I8042_STR_OBF)
++				return false;
++		}
+ 
+ 		data = i8042_read_data();
+ 
+-- 
+2.56.1
+

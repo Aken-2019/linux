@@ -5,12 +5,24 @@ on:
     branches: [calibration]
   workflow_dispatch:
 
+env:
+  # build from the RELEASE tag (matches the installed linux-firmware),
+  # NOT from master whose baseline may require newer firmware blobs
+  OGC_TAG: v7.3.5-ogc1
+
 jobs:
   quick-check:
     name: Tier 1 - compile touched objects (~10 min)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout release tag base
+        run: |
+          cp -r .github /tmp/ci-assets
+          git fetch origin tag "$OGC_TAG" --no-tags --depth=1
+          git checkout "$OGC_TAG"
+          cp -r /tmp/ci-assets/.github .
+          git apply .github/upstream-0001-input-i8042-grace-poll-for-ASUS-B3405-EC.patch
       - name: Install build deps
         run: |
           sudo apt-get update -qq
@@ -18,15 +30,14 @@ jobs:
       - name: Prepare config
         run: |
           cp .github/ogc-kernel.config .config
+          scripts/config --disable LOCALVERSION_AUTO
           echo "-1" > localversion.10-pkgrel
           echo "-ogc" > localversion.20-pkgname
           make olddefconfig
       - name: Build touched objects
         run: |
-          make -j$(nproc) drivers/input/serio/i8042.o
-      - name: Verify patch markers
-        run: |
-          strings drivers/input/serio/i8042.o | grep -q "never responded" || true
+          make -j$(nproc) prepare
+          make -j$(nproc) drivers/input/serio/
 
   full-build:
     name: Tier 2 - full kernel build (2-5 h)
@@ -34,6 +45,13 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout release tag base
+        run: |
+          cp -r .github /tmp/ci-assets
+          git fetch origin tag "$OGC_TAG" --no-tags --depth=1
+          git checkout "$OGC_TAG"
+          cp -r /tmp/ci-assets/.github .
+          git apply .github/upstream-0001-input-i8042-grace-poll-for-ASUS-B3405-EC.patch
       - name: Install build deps
         run: |
           sudo apt-get update -qq
@@ -42,10 +60,11 @@ jobs:
         uses: hendrikmuhs/ccache-action@v1.2
         with:
           max-size: 3G
-          key: ogc-kbuild-${{ github.sha }}
+          key: ogc-kbuild-${{ env.OGC_TAG }}
       - name: Prepare config
         run: |
           cp .github/ogc-kernel.config .config
+          scripts/config --disable LOCALVERSION_AUTO
           echo "-1" > localversion.10-pkgrel
           echo "-ogc" > localversion.20-pkgname
           make olddefconfig
