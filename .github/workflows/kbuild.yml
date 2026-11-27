@@ -73,8 +73,12 @@ jobs:
           export PATH="/usr/lib/ccache:/usr/local/opt/ccache/libexec:$PATH"
           export CC="ccache gcc"
           make -j$(nproc) all
-          make modules_install INSTALL_MOD_PATH=$PWD/staging
-          tar czf ogc-modules.tar.gz -C staging .
+          # NOTE: install into staging/usr so the tarball top-level is "usr/"
+          # (a "lib/" top-level entry would clobber the /lib -> usr/lib symlink
+          # on usr-merged systems when extracted with -C / -- see LKML 2012
+          # "make tar*-pkg considered dangerous")
+          make modules_install INSTALL_MOD_PATH=$PWD/staging/usr
+          tar czf ogc-modules.tar.gz -C staging usr
           cp arch/x86/boot/bzImage vmlinuz-linux-ogc
       - name: Upload kernel image
         uses: actions/upload-artifact@v4
