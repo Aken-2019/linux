@@ -33,7 +33,7 @@ i8042KbdInterruptService()/Settings.PollStatusIterations).  This
 patch ports that behaviour to Linux.
 
 The change is gated by a DMI quirk (SERIO_QUIRK_GRACE_POLL) so only
-affected machines pay the (<=100us, interrupt-context) poll; every
+affected machines pay the (<=10us, interrupt-context) poll; every
 byte that the poll rescues is counted in the read-only module
 parameter i8042.kbd_poll_hits, which on the affected machine shows
 that late bytes do really occur and are rescued.  For calibration,
@@ -150,7 +150,7 @@ index 8bcce11cb..9d83d0b38 100644
 +			 * like the Windows i8042 driver does.
 +			 */
 +			if (irq && i8042_grace_poll) {
-+				int tries = 100, tries0 = tries;
++				int tries = 10, tries0 = tries;
 +
 +				while (tries--) {
 +					udelay(1);
@@ -175,4 +175,3 @@ index 8bcce11cb..9d83d0b38 100644
  
 -- 
 2.56.1
-

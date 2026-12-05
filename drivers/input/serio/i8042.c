@@ -585,7 +585,7 @@ static bool i8042_handle_data(int irq)
 			 * like the Windows i8042 driver does.
 			 */
 			if (irq && i8042_grace_poll) {
-				int tries = 100, tries0 = tries;
+				int tries = 10, tries0 = tries;
 
 				while (tries--) {
 					udelay(1);
