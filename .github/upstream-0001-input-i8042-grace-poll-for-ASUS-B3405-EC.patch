@@ -57,8 +57,8 @@ Assisted-by: LLM GLM
 Signed-off-by: Aken19 <lantuharry@gmail.com>
 ---
   drivers/input/serio/i8042-acpipnpio.h | 19 +++++++++++++
-  drivers/input/serio/i8042.c           | 42 +++++++++++++++++++++++++--
-  2 files changed, 61 insertions(+), 2 deletions(-)
+  drivers/input/serio/i8042.c           | 44 +++++++++++++++++++++++++++-
+  2 files changed, 63 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/input/serio/i8042-acpipnpio.h b/drivers/input/serio/i8042-acpipnpio.h
 index 54eb36870..e50c3fc13 100644
@@ -165,6 +165,23 @@ index 8bcce11cb..9d83d0b38 100644
 +		}
  
  		data = i8042_read_data();
+ 
+@@ -1465,5 +1505,6 @@ static int i8042_setup_aux(void)
+ 		aux_enable = i8042_enable_mux_ports;
+ 	}
+ 
++	pr_info("i8042: diagnostic AUX IRQ = %d\n", I8042_AUX_IRQ);
+ 	error = request_irq(I8042_AUX_IRQ, i8042_interrupt, IRQF_SHARED,
+ 			    "i8042", i8042_platform_device);
+@@ -1492,8 +1533,9 @@ static int i8042_setup_kbd(void)
+ 	if (error)
+ 		return error;
+ 
++	pr_info("i8042: diagnostic KBD IRQ = %d\n", I8042_KBD_IRQ);
+ 	error = request_irq(I8042_KBD_IRQ, i8042_interrupt, IRQF_SHARED,
+ 			    "i8042", i8042_platform_device);
+ 	if (error)
+ 		goto err_free_port;
  
 -- 
 2.56.1
