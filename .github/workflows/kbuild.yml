@@ -33,7 +33,7 @@ jobs:
           cp .github/ogc-kernel.config .config
           scripts/config --disable LOCALVERSION_AUTO
           echo "-1" > localversion.10-pkgrel
-          echo "-ogc" > localversion.20-pkgname
+          echo "-ogc-diag" > localversion.20-pkgname
           make olddefconfig
       - name: Build touched objects
         run: |
@@ -68,7 +68,7 @@ jobs:
           cp .github/ogc-kernel.config .config
           scripts/config --disable LOCALVERSION_AUTO
           echo "-1" > localversion.10-pkgrel
-          echo "-ogc" > localversion.20-pkgname
+          echo "-ogc-diag" > localversion.20-pkgname
           make olddefconfig
       - name: Full build
         run: |
