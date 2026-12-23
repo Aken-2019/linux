@@ -140,7 +140,7 @@ index 8bcce11cb..9d83d0b38 100644
 +			 * and wedges the EC keyboard, so poll briefly instead,
 +			 * like the Windows i8042 driver does.
 +			 */
-+			if (irq && i8042_grace_poll) {
++			if (irq == I8042_KBD_IRQ && i8042_grace_poll) {
 +				int tries = 10, tries0 = tries;
 +
 +				while (tries--) {
